@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Advanced Commodity Price Dashboard</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f4f6f8;
+  padding: 20px;
+}
+h1 { text-align: center; margin-bottom: 5px; }
+.subtitle { text-align: center; color: #555; margin-bottom: 20px; }
+
+.container {
+  max-width: 1100px;
+  margin: auto;
+  background: #fff;
+  padding: 20px;
+  border-radius: 8px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+select, input, button {
+  padding: 8px;
+  font-size: 14px;
+}
+
+button {
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+button:hover { background: #1e40af; }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.card {
+  background: #f1f5f9;
+  padding: 14px;
+  border-radius: 6px;
+}
+.card h3 { margin: 0 0 8px; font-size: 15px; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.grid div {
+  background: #e2e8f0;
+  padding: 10px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.trend.up { color: green; }
+.trend.down { color: red; }
+.trend.flat { color: #555; }
+
+canvas { margin-top: 25px; }
+</style>
+</head>
+
+<body>
+
+<h1>Predicting Commodity Price Trends</h1>
+<div class="subtitle">Advanced demo using CommodityPriceAPI</div>
+
+<div class="container">
+
+  <!-- Controls -->
+  <div class="controls">
+    <select id="category" onchange="filterSymbols()">
+      <option value="all">All Categories</option>
+      <option value="Metals">Metals</option>
+      <option value="Energy">Energy</option>
+    </select>
+
+    <select id="symbolSelect"></select>
+
+    <input type="date" id="startDate" />
+    <input type="date" id="endDate" />
+
+    <button onclick="loadDashboard()">Load Dashboard</button>
+  </div>
+
+  <!-- Snapshot -->
+  <div class="card">
+    <h3>Latest Prices Snapshot</h3>
+    <div class="grid" id="latestGrid">Loading…</div>
+  </div>
+
+  <!-- Info Cards -->
+  <div class="cards">
+    <div class="card" id="infoCard"></div>
+    <div class="card" id="fluctuationCard"></div>
+    <div class="card" id="trendCard"></div>
+  </div>
+
+  <!-- Chart -->
+  <canvas id="chart" height="110"></canvas>
+
+</div>
+
+<script>
+const API_KEY = "e66377ea-6a15-4676-9cb0-f5bb386d8f7b";
+const BASE = "https://api.commoditypriceapi.com/v2";
+
+let symbols = [];
+let chart;
+
+// Load symbols on start
+(async function init() {
+  const res = await fetch(`${BASE}/symbols`, {
+    headers: { "x-api-key": API_KEY }
+  });
+  const data = await res.json();
+  symbols = data.symbols.filter(s => s.status === "active");
+  populateSymbols(symbols);
+  loadLatestSnapshot();
+})();
+
+function populateSymbols(list) {
+  const select = document.getElementById("symbolSelect");
+  select.innerHTML = "";
+  list.forEach(s => {
+    const opt = document.createElement("option");
+    opt.value = s.symbol;
+    opt.textContent = `${s.name} (${s.symbol})`;
+    select.appendChild(opt);
+  });
+}
+
+function filterSymbols() {
+  const cat = document.getElementById("category").value;
+  const filtered = cat === "all"
+    ? symbols
+    : symbols.filter(s => s.category === cat);
+  populateSymbols(filtered);
+}
+
+// Latest snapshot (multi-commodity)
+async function loadLatestSnapshot() {
+  const topSymbols = symbols.slice(0, 5).map(s => s.symbol).join(",");
+  const res = await fetch(`${BASE}/rates/latest?symbols=${topSymbols}`, {
+    headers: { "x-api-key": API_KEY }
+  });
+  const data = await res.json();
+
+  const grid = document.getElementById("latestGrid");
+  grid.innerHTML = "";
+
+  Object.entries(data.rates).forEach(([sym, price]) => {
+    grid.innerHTML += `<div><strong>${sym}</strong><br>${price}</div>`;
+  });
+}
+
+async function loadDashboard() {
+  const symbol = document.getElementById("symbolSelect").value;
+  const start = document.getElementById("startDate").value;
+  const end = document.getElementById("endDate").value;
+
+  if (!start || !end) {
+    alert("Select start and end dates");
+    return;
+  }
+
+  await loadTimeSeries(symbol, start, end);
+  await loadFluctuation(symbol, start, end);
+}
+
+// Time-series chart
+async function loadTimeSeries(symbol, start, end) {
+  const res = await fetch(
+    `${BASE}/rates/time-series?symbols=${symbol}&startDate=${start}&endDate=${end}`,
+    { headers: { "x-api-key": API_KEY } }
+  );
+  const data = await res.json();
+
+  const labels = [];
+  const prices = [];
+
+  for (const date in data.rates) {
+    labels.push(date);
+    prices.push(data.rates[date][symbol].close);
+  }
+
+  renderChart(labels, prices, symbol);
+  renderInfo(symbol, prices);
+}
+
+// Fluctuation + trend
+async function loadFluctuation(symbol, start, end) {
+  const res = await fetch(
+    `${BASE}/rates/fluctuation?symbols=${symbol}&startDate=${start}&endDate=${end}`,
+    { headers: { "x-api-key": API_KEY } }
+  );
+  const data = await res.json();
+  const f = data.rates[symbol];
+
+  document.getElementById("fluctuationCard").innerHTML = `
+    <h3>Fluctuation</h3>
+    <p>Change: ${f.change}</p>
+    <p>Change %: ${f.changePercent}%</p>
+  `;
+}
+
+// Info + trend logic
+function renderInfo(symbol, prices) {
+  const start = prices[0];
+  const end = prices[prices.length - 1];
+  const diff = end - start;
+
+  let trend = "Sideways";
+  let cls = "flat";
+
+  if (diff > 0) { trend = "Bullish"; cls = "up"; }
+  if (diff < 0) { trend = "Bearish"; cls = "down"; }
+
+  document.getElementById("infoCard").innerHTML = `
+    <h3>Trend Summary</h3>
+    <p>Start: ${start}</p>
+    <p>End: ${end}</p>
+  `;
+
+  document.getElementById("trendCard").innerHTML = `
+    <h3>Trend Direction</h3>
+    <p class="trend ${cls}">${trend}</p>
+  `;
+}
+
+function renderChart(labels, data, symbol) {
+  if (chart) chart.destroy();
+
+  chart = new Chart(document.getElementById("chart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [{
+        label: `${symbol} Closing Price`,
+        data,
+        borderColor: "#2563eb",
+        tension: 0.3
+      }]
+    }
+  });
+}
+</script>
+
+</body>
+</html>
